@@ -5,8 +5,6 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-import voluptuous as vol
-
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -23,10 +21,7 @@ from homeassistant.const import (
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.event import (
-    async_track_entity_registry_updated_event,
-    async_track_state_change_event,
-)
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
@@ -46,88 +41,19 @@ SENSOR_TYPES = {
 SENSOR_TYPE_TO_ATTR = {v: k for k, v in SENSOR_TYPES.items()}
 
 
-@callback
-def async_get_source_entity_device_id(
-    hass: HomeAssistant, entity_id: str
-) -> str | None:
-    """Get the entity device id."""
-    registry = er.async_get(hass)
-
-    if not (source_entity := registry.async_get(entity_id)):
-        return None
-
-    return source_entity.device_id
-
-
-async def config_entry_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Update listener, called when the config entry options are changed."""
-    await hass.config_entries.async_reload(entry.entry_id)
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
-) -> bool:
+) -> None:
     """Initialize periodic min/max config entry."""
     entity_registry = er.async_get(hass)
-    device_registry = dr.async_get(hass)
-    try:
-        source_entity_id = er.async_validate_entity_id(
-            entity_registry, config_entry.options[CONF_ENTITY_ID]
-        )
-    except vol.Invalid:
-        # The entity is identified by an unknown entity registry ID
-        LOGGER.error(
-            "Failed to setup periodic_min_max for unknown entity %s",
-            config_entry.options[CONF_ENTITY_ID],
-        )
-        return False
-
-    source_entity = entity_registry.async_get(source_entity_id)
-    device_id = source_entity.device_id if source_entity else None
+    source_entity_id = er.async_validate_entity_id(
+        entity_registry, config_entry.options[CONF_ENTITY_ID]
+    )
 
     sensor_type = config_entry.options[CONF_TYPE]
     equal_updates = config_entry.options.get(CONF_EQUAL_UPDATES, False)
-
-    async def async_registry_updated(
-        event: Event[er.EventEntityRegistryUpdatedData],
-    ) -> None:
-        """Handle entity registry update."""
-        data = event.data
-        if data["action"] == "remove":
-            await hass.config_entries.async_remove(config_entry.entry_id)
-
-        if data["action"] != "update":
-            return
-
-        if "entity_id" in data["changes"]:
-            # Entity_id changed, reload the config entry
-            await hass.config_entries.async_reload(config_entry.entry_id)
-
-        if device_id and "device_id" in data["changes"]:
-            # If the tracked entity is no longer in the device, remove our config entry
-            # from the device
-            if (
-                not (entity_entry := entity_registry.async_get(data["entity_id"]))
-                or not device_registry.async_get(device_id)
-                or entity_entry.device_id == device_id
-            ):
-                # No need to do any cleanup
-                return
-
-            device_registry.async_update_device(
-                device_id, remove_config_entry_id=config_entry.entry_id
-            )
-
-    config_entry.async_on_unload(
-        async_track_entity_registry_updated_event(
-            hass, source_entity_id, async_registry_updated
-        )
-    )
-    config_entry.async_on_unload(
-        config_entry.add_update_listener(config_entry_update_listener)
-    )
 
     async_add_entities(
         [
@@ -141,8 +67,6 @@ async def async_setup_entry(
             )
         ]
     )
-
-    return True
 
 
 class PeriodicMinMaxSensor(SensorEntity, RestoreEntity):
@@ -249,6 +173,11 @@ class PeriodicMinMaxSensor(SensorEntity, RestoreEntity):
         )
 
         self._calc_values()
+
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Opt in to in-place entity ID changes."""
+        super().async_entity_id_changed(old_entity_id)
 
     @property
     def native_value(self) -> StateType | datetime:

@@ -1,18 +1,12 @@
 """Tests for extrema, timestamps, restoration, and source metadata."""
 
-from unittest.mock import Mock
-
 import pytest
 from custom_components.periodic_min_max.const import (
     ATTR_LAST_MODIFIED,
     CONF_EQUAL_UPDATES,
 )
-from custom_components.periodic_min_max.sensor import (
-    async_get_source_entity_device_id,
-    async_setup_entry,
-)
 from freezegun.api import FrozenDateTimeFactory
-from pytest_homeassistant_custom_component.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
     mock_restore_cache,
     snapshot_platform,
@@ -172,26 +166,6 @@ async def test_unit_mismatch(
     state = hass.states.get(ENTITY_ID)
     assert state.state == "unknown"
     assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "ERR"
-
-
-async def test_unknown_source_registry_id(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Test platform setup rejects an unknown source registry ID."""
-    mock_config_entry.add_to_hass(hass)
-    hass.config_entries.async_update_entry(
-        mock_config_entry,
-        options={**mock_config_entry.options, CONF_ENTITY_ID: "missing-registry-id"},
-    )
-    add_entities = Mock()
-    assert not await async_setup_entry(hass, mock_config_entry, add_entities)
-    add_entities.assert_not_called()
-
-
-@pytest.mark.parametrize("source_id", [SOURCE_ENTITY_ID, "sensor.missing"])
-async def test_source_device_lookup(hass: HomeAssistant, source_id: str) -> None:
-    """Test sources without a device and missing registry entries return no device."""
-    assert async_get_source_entity_device_id(hass, source_id) is None
 
 
 async def test_default_name(

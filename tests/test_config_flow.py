@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from custom_components.periodic_min_max.const import CONF_EQUAL_UPDATES, DOMAIN
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_ENTITY_ID, CONF_NAME, CONF_TYPE
@@ -59,6 +59,7 @@ async def test_user_flow(
     mock_setup_entry.assert_awaited_once()
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_options(hass: HomeAssistant, mock_config_entry: MockConfigEntry) -> None:
     """Test options suggest saved values and preserve the helper name."""
     mock_config_entry.add_to_hass(hass)
@@ -80,6 +81,7 @@ async def test_options(hass: HomeAssistant, mock_config_entry: MockConfigEntry) 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], options
     )
+    await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert mock_config_entry.options == {CONF_NAME: DEFAULT_NAME, **options}
     assert mock_config_entry.title == DEFAULT_NAME
