@@ -1,16 +1,19 @@
 """Tests for periodic_min_max lifecycle and source registry changes."""
 
+from unittest.mock import Mock, patch
+
 import pytest
-from custom_components.periodic_min_max import async_migrate_entry
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from custom_components.periodic_min_max.const import DOMAIN
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_ENTITY_ID, CONF_TYPE
+from homeassistant.const import CONF_ENTITY_ID, CONF_NAME, CONF_TYPE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
 )
+from homeassistant.helpers.entity_platform import async_get_platforms
 
 from . import setup_integration
 from .const import ENTITY_ID, SOURCE_ENTITY_ID
@@ -70,24 +73,74 @@ async def test_source_removed(
     assert hass.states.get(ENTITY_ID) is None
 
 
-@pytest.mark.usefixtures("source_sensor")
+@pytest.mark.parametrize("option_key", ["entity_id", "id"], ids=["entity-id", "uuid"])
 async def test_source_renamed(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    source_sensor: er.RegistryEntry,
+    option_key: str,
 ) -> None:
-    """Test renaming a source updates the stored reference and reloads the helper."""
-    await setup_integration(hass, mock_config_entry)
-    renamed = f"{SOURCE_ENTITY_ID}_renamed"
-    entity_registry.async_update_entity(SOURCE_ENTITY_ID, new_entity_id=renamed)
-    await hass.async_block_till_done()
-    assert (
-        er.async_validate_entity_id(
-            entity_registry, mock_config_entry.options[CONF_ENTITY_ID]
-        )
-        == renamed
+    """Test the helper reloads once and follows the renamed source."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={
+            **mock_config_entry.options,
+            CONF_ENTITY_ID: getattr(source_sensor, option_key),
+        },
     )
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    hass.states.async_set(SOURCE_ENTITY_ID, "12")
+    await hass.async_block_till_done()
+
+    renamed = f"{SOURCE_ENTITY_ID}_renamed"
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as reload_entry:
+        entity_registry.async_update_entity(SOURCE_ENTITY_ID, new_entity_id=renamed)
+        await hass.async_block_till_done()
+    reload_entry.assert_awaited_once_with(mock_config_entry.entry_id)
     assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.options[CONF_ENTITY_ID] == getattr(
+        entity_registry.async_get(renamed), option_key
+    )
+    assert hass.states.get(ENTITY_ID).state == "12.0"
+
+    hass.states.async_set(SOURCE_ENTITY_ID, "99")
+    hass.states.async_set(renamed, "15")
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == "15.0"
+
+
+@pytest.mark.usefixtures("source_sensor")
+async def test_helper_renamed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a helper rename keeps its extremum and subscription in place."""
+    await setup_integration(hass, mock_config_entry)
+    platform = async_get_platforms(hass, DOMAIN)[0]
+    on_remove = Mock()
+    platform.entities[ENTITY_ID].async_on_remove(on_remove)
+    hass.states.async_set(SOURCE_ENTITY_ID, "12")
+    await hass.async_block_till_done()
+
+    renamed = f"{ENTITY_ID}_renamed"
+    entity_registry.async_update_entity(ENTITY_ID, new_entity_id=renamed)
+    await hass.async_block_till_done()
+    on_remove.assert_not_called()
+    assert hass.states.get(ENTITY_ID) is None
+    assert hass.states.get(renamed).state == "12.0"
+
+    hass.states.async_set(SOURCE_ENTITY_ID, "15")
+    await hass.async_block_till_done()
+    assert hass.states.get(renamed).state == "15.0"
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    on_remove.assert_called_once()
+    assert hass.states.get(renamed).state == "unavailable"
 
 
 async def test_unknown_source_registry_id(
@@ -105,23 +158,43 @@ async def test_unknown_source_registry_id(
 
 
 @pytest.mark.usefixtures("source_sensor")
+@pytest.mark.parametrize(
+    ("sensor_type", "reload_count", "expected_state"),
+    [
+        pytest.param("min", 1, "8.0", id="changed"),
+        pytest.param("max", 0, "10.0", id="unchanged"),
+    ],
+)
 async def test_options_reload(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    sensor_type: str,
+    reload_count: int,
+    expected_state: str,
 ) -> None:
-    """Test saving options reloads the helper with the new settings."""
+    """Test saving options reloads the helper only when the settings change."""
     await setup_integration(hass, mock_config_entry)
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
     options = {
-        key: value for key, value in mock_config_entry.options.items() if key != "name"
+        key: value
+        for key, value in mock_config_entry.options.items()
+        if key != CONF_NAME
     }
-    options.update({CONF_TYPE: "min"})
-    await hass.config_entries.options.async_configure(result["flow_id"], options)
-    await hass.async_block_till_done()
+    options[CONF_TYPE] = sensor_type
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as reload_entry:
+        await hass.config_entries.options.async_configure(result["flow_id"], options)
+        await hass.async_block_till_done()
+    assert reload_entry.await_count == reload_count
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert dict(mock_config_entry.options) == {
-        "name": mock_config_entry.title,
+        CONF_NAME: mock_config_entry.title,
         **options,
     }
+    hass.states.async_set(SOURCE_ENTITY_ID, "8")
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == expected_state
 
 
 @pytest.mark.usefixtures("source_sensor")
@@ -139,18 +212,24 @@ async def test_source_device(
     )
     entity_registry.async_update_entity(SOURCE_ENTITY_ID, device_id=device.id)
     await setup_integration(hass, mock_config_entry)
-    assert entity_registry.async_get(ENTITY_ID).device_id == device.id
+    helper_entity_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, mock_config_entry.entry_id
+    )
+    assert helper_entity_id is not None
+    assert entity_registry.async_get(helper_entity_id).device_id == device.id
     entity_registry.async_update_entity(SOURCE_ENTITY_ID, device_id=None)
     await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert entity_registry.async_get(helper_entity_id).device_id is None
 
 
+@pytest.mark.usefixtures("source_sensor")
 @pytest.mark.parametrize(
-    ("version", "minor_version", "expected"),
+    ("version", "minor_version", "expected_state", "expected_minor_version"),
     [
-        pytest.param(1, 1, True, id="legacy"),
-        pytest.param(1, 2, True, id="current"),
-        pytest.param(2, 1, False, id="future"),
+        pytest.param(1, 1, ConfigEntryState.LOADED, 2, id="legacy"),
+        pytest.param(1, 2, ConfigEntryState.LOADED, 2, id="current"),
+        pytest.param(2, 1, ConfigEntryState.MIGRATION_ERROR, 1, id="future"),
     ],
 )
 async def test_migrate(
@@ -158,7 +237,8 @@ async def test_migrate(
     mock_config_entry: MockConfigEntry,
     version: int,
     minor_version: int,
-    expected: bool,
+    expected_state: ConfigEntryState,
+    expected_minor_version: int,
 ) -> None:
     """Test legacy migration and refusal to downgrade a future config version."""
     mock_config_entry.add_to_hass(hass)
@@ -166,10 +246,12 @@ async def test_migrate(
         mock_config_entry, version=version, minor_version=minor_version
     )
     options = dict(mock_config_entry.options)
-    assert await async_migrate_entry(hass, mock_config_entry) is expected
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry.state is expected_state
     assert dict(mock_config_entry.options) == options
     assert mock_config_entry.version == version
-    assert mock_config_entry.minor_version == {True: 2, False: minor_version}[expected]
+    assert mock_config_entry.minor_version == expected_minor_version
 
 
 @pytest.mark.usefixtures("source_sensor")
@@ -202,7 +284,11 @@ async def test_registry_notifications(
     )
     await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert entity_registry.async_get(ENTITY_ID).device_id == device.id
+    helper_entity_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, mock_config_entry.entry_id
+    )
+    assert helper_entity_id is not None
+    assert entity_registry.async_get(helper_entity_id).device_id == device.id
 
 
 @pytest.mark.usefixtures("source_sensor")
@@ -233,7 +319,8 @@ async def test_migrate_device_link(
         device_id=helper_device.id,
     )
 
-    assert await async_migrate_entry(hass, mock_config_entry)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
 
     assert device_registry.async_get(helper_device.id) is None
     assert device_registry.async_get(device.id) is not None

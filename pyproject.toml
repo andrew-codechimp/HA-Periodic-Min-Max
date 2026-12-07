@@ -27,9 +27,10 @@ Changelog = "https://github.com/andrew-codechimp/HA-Periodic-Min-Max/releases"
 
 [dependency-groups]
 dev = [
-    "homeassistant==2026.8.0",
+    "homeassistant==2026.11.0",
     "mypy",
-    "pytest-homeassistant-custom-component==0.13.354",
+    "pytest-cov",
+    "pytest-homeassistant==2026.11.0",
     "ruff",
 ]
 
@@ -130,7 +131,6 @@ combine-as-imports = true
 "homeassistant.helpers.device_registry" = "dr"
 "homeassistant.helpers.entity_registry" = "er"
 "homeassistant.helpers.issue_registry" = "ir"
-voluptuous = "vol"
 
 [tool.mypy]
 # Specify the target platform details in config, so your developers are
@@ -163,4 +163,17 @@ exclude = [
     "^config/",
     "^scripts/",
 ]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-p no:respx"
+filterwarnings = [
+    # Home Assistant intentionally subclasses aiohttp application.
+    "ignore:Inheritance class HomeAssistantApplication from web.Application is discouraged:DeprecationWarning:homeassistant.components.http.server",
+    # Backoff uses an asyncio API deprecated in Python 3.14.
+    "ignore:'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16:DeprecationWarning:(backoff._decorator|backoff._async)",
+]
+pythonpath = ["."]
+testpaths = ["tests"]
 

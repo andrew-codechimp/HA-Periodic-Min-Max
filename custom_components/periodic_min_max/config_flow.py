@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, cast
 
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.input_number import DOMAIN as INPUT_NUMBER_DOMAIN
 from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
-from homeassistant.const import CONF_ENTITY_ID, CONF_TYPE
+from homeassistant.const import CONF_ENTITY_ID, CONF_NAME, CONF_TYPE
 from homeassistant.helpers import selector
 from homeassistant.helpers.schema_config_entry_flow import (
     SchemaConfigFlowHandler,
@@ -22,26 +22,28 @@ from .const import CONF_EQUAL_UPDATES, DOMAIN
 _STATISTIC_MEASURES = ["min", "max"]
 
 
-OPTIONS_SCHEMA = vol.Schema(
+OPTIONS_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONF_ENTITY_ID): selector.EntitySelector(
+        probatio.Required(CONF_ENTITY_ID): selector.EntitySelector(
             selector.EntitySelectorConfig(
                 domain=[SENSOR_DOMAIN, NUMBER_DOMAIN, INPUT_NUMBER_DOMAIN],
                 multiple=False,
             ),
         ),
-        vol.Required(CONF_TYPE): selector.SelectSelector(
+        probatio.Required(CONF_TYPE): selector.SelectSelector(
             selector.SelectSelectorConfig(
                 options=_STATISTIC_MEASURES, translation_key=CONF_TYPE
             ),
         ),
-        vol.Required(CONF_EQUAL_UPDATES, default=False): selector.BooleanSelector(),
+        probatio.Required(
+            CONF_EQUAL_UPDATES, default=False
+        ): selector.BooleanSelector(),
     }
 )
 
-CONFIG_SCHEMA = vol.Schema(
+CONFIG_SCHEMA = probatio.Schema(
     {
-        vol.Required("name"): selector.TextSelector(
+        probatio.Required(CONF_NAME): selector.TextSelector(
             selector.TextSelectorConfig(
                 type=selector.TextSelectorType.TEXT, autocomplete="off"
             ),
@@ -63,10 +65,11 @@ class ConfigFlowHandler(SchemaConfigFlowHandler, domain=DOMAIN):
 
     config_flow = CONFIG_FLOW
     options_flow = OPTIONS_FLOW
+    options_flow_reloads = True
 
     VERSION = 1
     MINOR_VERSION = 2
 
     def async_config_entry_title(self, options: Mapping[str, Any]) -> str:
         """Return config entry title."""
-        return cast(str, options["name"]) if "name" in options else ""
+        return cast(str, options.get(CONF_NAME, ""))

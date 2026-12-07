@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from custom_components.periodic_min_max.const import CONF_EQUAL_UPDATES, DOMAIN
 from freezegun.api import FrozenDateTimeFactory
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.syrupy import HomeAssistantSnapshotExtension
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.syrupy import HomeAssistantSnapshotExtension
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.const import CONF_ENTITY_ID, CONF_NAME, CONF_TYPE
@@ -24,11 +24,6 @@ def snapshot(snapshot: SnapshotAssertion) -> SnapshotAssertion:
 
 
 @pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
-    """Enable custom integrations in Home Assistant."""
-
-
-@pytest.fixture(autouse=True)
 def freeze_setup_time(freezer: FrozenDateTimeFactory) -> None:
     """Keep entity timestamps and scheduled callbacks stable."""
     freezer.move_to("2026-07-01T12:00:00+00:00")
@@ -38,7 +33,7 @@ def freeze_setup_time(freezer: FrozenDateTimeFactory) -> None:
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Mock integration setup when testing flows in isolation."""
     with patch(
-        "custom_components.periodic_min_max.async_setup_entry", return_value=True
+        "custom_components.periodic_min_max.async_setup_entry", return_value=None
     ) as mock_setup:
         yield mock_setup
 
