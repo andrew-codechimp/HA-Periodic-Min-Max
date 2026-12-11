@@ -13,7 +13,7 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, CONF_ENTITY_ID, CONF_TYPE
+from homeassistant.const import CONF_ENTITY_ID, CONF_TYPE, EntityStateAttribute
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 
@@ -146,12 +146,14 @@ async def test_source_metadata(
         icon="mdi:thermometer",
         unit_of_measurement="°C",
     )
-    hass.states.async_set(SOURCE_ENTITY_ID, "10", {ATTR_UNIT_OF_MEASUREMENT: "°C"})
+    hass.states.async_set(
+        SOURCE_ENTITY_ID, "10", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "°C"}
+    )
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get(ENTITY_ID)
     assert state.attributes["device_class"] == "temperature"
     assert state.attributes["icon"] == "mdi:thermometer"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "°C"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "°C"
 
 
 async def test_unit_mismatch(
@@ -159,13 +161,17 @@ async def test_unit_mismatch(
 ) -> None:
     """Test a changed unit invalidates the extremum rather than combining units."""
     await setup_integration(hass, mock_config_entry)
-    hass.states.async_set(SOURCE_ENTITY_ID, "12", {ATTR_UNIT_OF_MEASUREMENT: "kWh"})
+    hass.states.async_set(
+        SOURCE_ENTITY_ID, "12", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "kWh"}
+    )
     await hass.async_block_till_done()
-    hass.states.async_set(SOURCE_ENTITY_ID, "15", {ATTR_UNIT_OF_MEASUREMENT: "W"})
+    hass.states.async_set(
+        SOURCE_ENTITY_ID, "15", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "W"}
+    )
     await hass.async_block_till_done()
     state = hass.states.get(ENTITY_ID)
     assert state.state == "unknown"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "ERR"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "ERR"
 
 
 async def test_default_name(
